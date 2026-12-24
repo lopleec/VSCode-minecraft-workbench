@@ -181,3 +181,22 @@ test('cancelling metadata resolution aborts its request without cancelling anoth
     await fs.rm(f.root, { recursive: true, force: true });
   }
 });
+
+test('an identical hand-added file is recorded instead of failing the batch', async () => {
+  const { root, target, service } = await fixture();
+  await fs.mkdir(path.join(root, 'mods'), { recursive: true });
+  await fs.writeFile(path.join(root, 'mods', 'a.jar'), payload);
+  await service.installBatch(target, ['a'], new AbortController().signal, () => {});
+  assert.deepEqual(await fs.readFile(path.join(root, 'mods', 'a.jar')), payload);
+  const items = (await service.list(target)).filter((i) => i.file === 'a.jar');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].projectId, 'a');
+});
+
+test('a different file with the same name is still refused', async () => {
+  const { root, target, service } = await fixture();
+  await fs.mkdir(path.join(root, 'mods'), { recursive: true });
+  await fs.writeFile(path.join(root, 'mods', 'a.jar'), 'other');
+  await assert.rejects(service.installBatch(target, ['a'], new AbortController().signal, () => {}));
+  assert.equal(await fs.readFile(path.join(root, 'mods', 'a.jar'), 'utf8'), 'other');
+});

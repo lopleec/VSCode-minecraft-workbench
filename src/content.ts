@@ -716,6 +716,7 @@ export class ContentService {
         file: string;
         destination: string;
         history?: string;
+        adopted?: boolean;
       }[] = [];
       for (const change of changes) {
         const folder = path.join(instance.directory, contentFolders[change.kind]);
@@ -732,13 +733,16 @@ export class ContentService {
         const file = change.file + (enabled ? '' : '.disabled');
         const destination = path.join(folder, file);
         await rejectSymlinkParents(instance.directory, destination);
-        if ((await exists(destination)) && old?.file !== file)
+        const present = (await exists(destination)) && old?.file !== file;
+        // The same bytes are already there (e.g. added by hand): keep the file and record it.
+        const adopted = present && !old && (await hashFile(destination)) === change.hash;
+        if (present && !adopted)
           throw new Error(
             `${t('Filename already exists', '文件名已存在', '檔案名已存在')}: ${file}`,
           );
         if (prepared.some((p) => p.destination === destination))
           throw new Error(`Duplicate content filename: ${file}`);
-        const entry: (typeof prepared)[number] = { change, old, file, destination };
+        const entry: (typeof prepared)[number] = { change, old, file, destination, adopted };
         if (old) {
           const history = path.join(
             instance.directory,
@@ -755,13 +759,17 @@ export class ContentService {
       }
       const applied: typeof prepared = [];
       try {
-        for (const { change, old, file, destination, history } of prepared) {
+        for (const { change, old, file, destination, history, adopted } of prepared) {
           const folder = path.dirname(destination);
-          await fs.rename(change.staged, destination);
-          applied.push({ change, old, file, destination, history });
+          if (!adopted) {
+            await fs.rename(change.staged, destination);
+            applied.push({ change, old, file, destination, history });
+          }
           if (old && old.file !== file) await fs.rm(path.join(folder, filename(old.file)));
           const index = installed.findIndex(
-            (i) => i.projectId === change.current.project_id && i.kind === change.kind,
+            (i) =>
+              i.kind === change.kind &&
+              (i.projectId === change.current.project_id || (adopted && i.file === file)),
           );
           const entry: Content = {
             file,
