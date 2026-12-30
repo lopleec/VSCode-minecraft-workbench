@@ -29,6 +29,7 @@ import {
 import {
   FabricModule,
   fabricSatisfies,
+  readFabricArchive,
   readFabricMetadata,
   fabricDiagnostics,
   candidateModVersion,
@@ -884,13 +885,11 @@ export class ContentService {
           `${item.name}: ${t('requires a mod loader', '需要模组加载器', '需要模組載入器')}`,
         );
       try {
-        const zip = new AdmZip(path.join(instance.directory, 'mods', item.file));
-        const fabric = zip.getEntry('fabric.mod.json');
-        if (fabric) {
-          localModules.push(
-            ...readFabricMetadata(path.join(instance.directory, 'mods', item.file)),
-          );
-          const meta = JSON.parse(fabric.getData().toString());
+        const { root: meta, modules } = readFabricArchive(
+          path.join(instance.directory, 'mods', item.file),
+        );
+        if (meta) {
+          localModules.push(...modules);
           if (ids.has(meta.id)) warnings.push(`${meta.id}: ${ids.get(meta.id)} / ${item.file}`);
           ids.set(meta.id, item.file);
           if (!['fabric', 'quilt'].includes(instance.loader))
