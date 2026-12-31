@@ -10,6 +10,48 @@ import { ContentService } from '../src/content';
 import { Network } from '../src/network';
 import { Instance, ModVersion } from '../src/models';
 
+function fabricJar(json: string) {
+  const zip = new AdmZip();
+  zip.addFile('fabric.mod.json', Buffer.from(json));
+  return zip.toBuffer();
+}
+
+test('Fabric metadata preserves raw controls in strings and existing escapes', () => {
+  const json = '{\n"id":"demo","version":"1","description":"a\\"b\r\nc\td\\\\e\\nf"\n}';
+  assert.deepEqual(readFabricMetadata(fabricJar(json)), [
+    { id: 'demo', version: '1', description: 'a"b\r\nc\td\\e\nf' },
+  ]);
+  assert.throws(
+    () => readFabricMetadata(fabricJar('{"id":"demo",\x01"version":"1"}')),
+    SyntaxError,
+  );
+  assert.throws(() => readFabricMetadata(fabricJar('{"description":"x\ny",}')), SyntaxError);
+});
+
+test('conflict checks still detect duplicate IDs in mods with multiline descriptions', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-multiline-'));
+  try {
+    await fs.mkdir(path.join(directory, 'mods'));
+    await fs.writeFile(
+      path.join(directory, 'mods', 'one.jar'),
+      fabricJar('{"id":"demo","version":"1","description":"first\nsecond"}'),
+    );
+    // An incomplete root still has an ID even though it cannot satisfy dependencies.
+    await fs.writeFile(path.join(directory, 'mods', 'two.jar'), fabricJar('{"id":"demo"}'));
+    const service = new ContentService({} as Network, path.join(directory, 'cache'));
+    const warnings = await service.conflicts({
+      id: 'test',
+      directory,
+      minecraft: '1.21.1',
+      loader: 'fabric',
+    });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^demo: (one\.jar \/ two\.jar|two\.jar \/ one\.jar)$/);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('Fabric version predicates preserve bounds and array alternatives', () => {
   assert.ok(fabricSatisfies('0.6.13+mc1.21.1', '0.6.x'));
   assert.ok(!fabricSatisfies('0.8.13+mc1.21.1', '0.6.x'));
